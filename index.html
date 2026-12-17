@@ -698,10 +698,35 @@ function levenshtein(a,b){
     tier 2 - the typed text appears somewhere inside the phrase/keyword
     tier 3 - fuzzy/typo-tolerant match
 */
+/* letters that sound alike: typing one also brings up words starting with the others */
+const SOUND_ALIKE = {
+  'ת':['ט'], 'ט':['ת'],
+  'כ':['ק','ח'], 'ק':['כ'], 'ח':[],
+  'א':['ע','ה'], 'ע':['א','ה'], 'ה':['א','ע'],
+  'ב':['ו'], 'ו':[],
+  'ס':['ש'], 'ש':[]
+};
+function normFinal(s){
+  return s.replace(/ך/g,'כ').replace(/ם/g,'מ').replace(/ן/g,'נ').replace(/ף/g,'פ').replace(/ץ/g,'צ');
+}
+function soundAlikeStart(target, input){
+  if(target.length < input.length) return false;
+  for(let i = 0; i < input.length; i++){
+    const c = input[i], t = target[i];
+    if(t !== c && !(SOUND_ALIKE[c] && SOUND_ALIKE[c].includes(t))) return false;
+  }
+  return true;
+}
+
 function matchDetail(input, target){
   if(!target) return null;
+  input = normFinal(input);
+  target = normFinal(target);
   if(target.startsWith(input)){
     return {tier:0, score:100 - Math.max(0, target.length - input.length) * 0.3};
+  }
+  if(soundAlikeStart(target, input)){
+    return {tier:1.5, score:90 - Math.max(0, target.length - input.length) * 0.3};
   }
   if(target.includes(input)){
     return {tier:2, score:70 - Math.max(0, target.length - input.length) * 0.2};
@@ -728,7 +753,7 @@ function bestScoreForItem(input, item){
     const kwDetail = matchDetail(input, kw);
     if(kwDetail){
       // a keyword prefix match still ranks behind an actual word-prefix match (tier 0)
-      const adjustedTier = kwDetail.tier === 0 ? 1 : kwDetail.tier;
+      const adjustedTier = kwDetail.tier === 0 ? 1 : (kwDetail.tier === 1.5 ? 1.6 : kwDetail.tier);
       best = betterDetail(best, {tier: adjustedTier, score: kwDetail.score * 0.85});
     }
   }
