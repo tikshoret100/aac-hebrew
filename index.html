@@ -847,7 +847,7 @@ let lastTypedText = '';
 /* ===================== render cards ===================== */
 /* ===== pictures / symbols ===== */
 const SYMBOL_PREF_KEY = 'heAacAutoSymbols_v1';
-function autoSymbolsOn(){ try{ return localStorage.getItem(SYMBOL_PREF_KEY) === '1'; }catch(e){ return false; } }
+function autoSymbolsOn(){ try{ return localStorage.getItem(SYMBOL_PREF_KEY) !== '0'; }catch(e){ return true; } }
 function setAutoSymbols(on){ try{ localStorage.setItem(SYMBOL_PREF_KEY, on ? '1' : '0'); }catch(e){} }
 function itemImageSrc(item){
   if(item.image && item.image.startsWith('data:image/')) return item.image;
@@ -953,6 +953,50 @@ function fileToDataUrl(file, removeBg){
 }
 /* optional: look up an ARASAAC symbol for single words that have no picture (off by default) */
 const symbolPending = new Map();
+const symbolCache = new Map(); /* typed word -> symbol url or null */
+function symbolUrlFor(id){ return 'https://static.arasaac.org/pictograms/' + id + '/' + id + '_300.png'; }
+/* prefer a pictogram whose keyword is exactly the word, so partial words don't get a wrong symbol */
+function pickSymbolId(data, word){
+  if(!Array.isArray(data) || !data.length) return null;
+  const hasKw = data.some(r => Array.isArray(r.keywords));
+  if(!hasKw) return data[0]._id || null;
+  const hit = data.find(r => Array.isArray(r.keywords) && r.keywords.some(k => k && k.keyword === word));
+  return hit ? hit._id : null;
+}
+async function lookupSymbol(word){
+  if(symbolCache.has(word)) return symbolCache.get(word);
+  if(symbolApiDown) return null;
+  try{
+    const r = await fetch('https://api.arasaac.org/v1/pictograms/he/search/' + encodeURIComponent(word));
+    if(r.status === 404){ symbolCache.set(word, null); return null; }
+    if(!r.ok) throw new Error('http ' + r.status);
+    const id = pickSymbolId(await r.json(), word);
+    const url = id ? symbolUrlFor(id) : null;
+    symbolCache.set(word, url);
+    return url;
+  }catch(e){ symbolApiDown = true; return null; }
+}
+/* a word typed by the student that is not in the vocabulary: show its symbol on the "say it" cards */
+let typedTimer = null, currentTypedWord = '';
+function applySymbolToPairs(url, pairs){
+  pairs.forEach(({item, btn}) => {
+    if(itemImageSrc(item) || item.icon) return;
+    item.symbolUrl = url; item.symbolAuto = true;
+    const ic = document.createElement('div');
+    ic.className = 'icon'; ic.setAttribute('aria-hidden','true');
+    if(fillVisual(ic, item)){ btn.classList.remove('no-icon'); btn.insertBefore(ic, btn.firstChild); }
+  });
+}
+function trackTypedSymbols(word, pairs){
+  clearTimeout(typedTimer);
+  currentTypedWord = pairs.length ? word : '';
+  if(!pairs.length || !autoSymbolsOn() || symbolApiDown || /\s/.test(word) || guessIcon(word)) return;
+  if(symbolCache.has(word)){ const u = symbolCache.get(word); if(u) applySymbolToPairs(u, pairs); return; }
+  typedTimer = setTimeout(async () => {
+    const u = await lookupSymbol(word);
+    if(u && currentTypedWord === word && document.body.contains(pairs[0].btn)) applySymbolToPairs(u, pairs);
+  }, 300);
+}
 let symbolApiDown = false;
 async function ensureSymbol(item, onReady){
   if(!autoSymbolsOn() || symbolApiDown || item._typed) return;
@@ -965,9 +1009,9 @@ async function ensureSymbol(item, onReady){
     if(r.status === 404){ item.symbolTried = true; saveVocab(vocab); return; }
     if(!r.ok) throw new Error('http ' + r.status);
     const data = await r.json();
-    const id = data && data[0] && data[0]._id;
+    const id = pickSymbolId(data, item.text);
     if(id){
-      item.symbolUrl = 'https://static.arasaac.org/pictograms/' + id + '/' + id + '_300.png';
+      item.symbolUrl = symbolUrlFor(id);
       item.symbolAuto = true;
       saveVocab(vocab);
       (symbolPending.get(item.id) || []).forEach(fn => fn());
@@ -1042,9 +1086,9 @@ function makeTypedItem(input, want){
   return {text: input, displayText: want ? 'אני רוצה ' + input : 'להגיד: ' + input, icon: guessIcon(input), category:'social', _typed:true, wantPrefix: want ? true : undefined};
 }
 /* a single typed Hebrew word, once spoken, joins the vocabulary automatically */
-function autoAddWord(text, want){
+function autoAddWord(text, want, symbolUrl){
   if(text.indexOf(' ') !== -1 || vocabHas(text)) return;
-  vocab.push({id:'a'+Date.now(), text, category:'other', icon: guessIcon(text), keywords:[], priority:4, frequent:false, auto:true, ...(want ? {wantPrefix:true} : {})});
+  vocab.push({id:'a'+Date.now(), text, category:'other', icon: guessIcon(text), keywords:[], priority:4, frequent:false, auto:true, ...(want ? {wantPrefix:true} : {}), ...(symbolUrl ? {symbolUrl, symbolAuto:true} : {})});
   saveVocab(vocab);
 }
 
@@ -1054,9 +1098,12 @@ function renderSuggestions(input){
   const typedItems = canSayTyped(clean) ? [makeTypedItem(clean, true), makeTypedItem(clean, false)] : [];
   suggestGrid.innerHTML = '';
   emptyHint.style.display = 'none';
-  if(results.length === 0) typedItems.forEach(t => suggestGrid.appendChild(makeCard(t, selectItem)));
+  const typedPairs = [];
+  const mkTyped = t => { const c = makeCard(t, selectItem); typedPairs.push({item:t, btn:c}); return c; };
+  if(results.length === 0) typedItems.forEach(t => suggestGrid.appendChild(mkTyped(t)));
   results.forEach(item => suggestGrid.appendChild(makeCard(item, selectItem)));
-  if(results.length > 0) typedItems.forEach(t => suggestGrid.appendChild(makeCard(t, selectItem)));
+  if(results.length > 0) typedItems.forEach(t => suggestGrid.appendChild(mkTyped(t)));
+  trackTypedSymbols(clean, typedPairs);
   if(typedItems.length === 0 && results.length === 0) emptyHint.style.display = 'block';
 }
 
@@ -1108,7 +1155,7 @@ function fullSentence(item){
 }
 
 function selectItem(item){
-  if(item._typed) autoAddWord(item.text, item.wantPrefix === true);
+  if(item._typed) autoAddWord(item.text, item.wantPrefix === true, item.symbolUrl);
   const sentence = fullSentence(item);
   const hasVisual = fillVisual(commIcon, item);
   commIcon.style.display = hasVisual ? 'flex' : 'none';
