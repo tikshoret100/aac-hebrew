@@ -318,6 +318,8 @@
     font-size:1rem;
   }
   .cat-filter{ margin-bottom:14px; }
+  .vocab-item{ scroll-margin-top:190px; }
+  .more-btn{ margin-top:10px; font-family:inherit; font-size:1rem; font-weight:700; padding:8px 16px; border-radius:12px; border:2px solid var(--border); background:#fff; color:var(--ink); cursor:pointer; display:none; }
   .save-note{ margin-top:18px; align-items:center; justify-content:center; gap:12px; flex-wrap:wrap; font-size:1rem; color:var(--muted); }
   .note-btn{ font-family:inherit; font-size:1rem; font-weight:700; padding:10px 16px; border-radius:12px; border:2px solid var(--border); background:#fff; color:var(--ink); cursor:pointer; }
   .icon img, .icon-big img, .icon-mini img{ width:100%; height:100%; object-fit:contain; border-radius:inherit; display:block; }
@@ -424,6 +426,13 @@
     <fieldset id="recentFieldset" style="display:none;">
       <legend>נוספו לאחרונה</legend>
       <div class="vocab-list" id="recentList"></div>
+      <button type="button" class="more-btn" id="recentMore"></button>
+    </fieldset>
+
+    <fieldset id="usedFieldset" style="display:none;">
+      <legend>בשימוש לאחרונה</legend>
+      <div class="vocab-list" id="usedList"></div>
+      <button type="button" class="more-btn" id="usedMore"></button>
     </fieldset>
 
     <button type="button" class="backup-btn" id="toggleAddBtn" style="width:100%;margin-bottom:16px;font-size:1.1rem;padding:14px;">＋ הוספת מילה חדשה</button>
@@ -433,11 +442,15 @@
       <div class="form-row">
         <div style="flex:2 1 220px;">
           <label for="fText">טקסט</label>
-          <input type="text" id="fText" placeholder="לדוגמה: אני רוצה מוזיקה">
+          <input type="text" id="fText" placeholder="לדוגמה: מוזיקה">
         </div>
-        <div>
-          <label for="fCat">קטגוריה</label>
-          <select id="fCat"></select>
+        <div class="checkbox-row" style="align-self:flex-end;">
+          <input type="checkbox" id="fFreq">
+          <label for="fFreq" style="margin:0;">בשימוש תכוף</label>
+        </div>
+        <div class="checkbox-row" style="align-self:flex-end;">
+          <input type="checkbox" id="fWant">
+          <label for="fWant" style="margin:0;">להוסיף "אני רוצה"</label>
         </div>
         <div>
           <label for="fIcon">אייקון (אימוג'י, לא חובה)</label>
@@ -457,14 +470,6 @@
           <input type="checkbox" id="fRemoveBg">
           <label for="fRemoveBg" style="margin:0;">הסר רקע אוטומטית</label>
         </div>
-        <div class="checkbox-row" style="align-self:flex-end;">
-          <input type="checkbox" id="fFreq">
-          <label for="fFreq" style="margin:0;">בשימוש תכוף</label>
-        </div>
-        <div class="checkbox-row" style="align-self:flex-end;">
-          <input type="checkbox" id="fWant">
-          <label for="fWant" style="margin:0;">להוסיף "אני רוצה"</label>
-        </div>
       </div>
       <button class="save-btn" id="addItemBtn">הוסף</button>
     </fieldset>
@@ -480,10 +485,6 @@
 
     <fieldset>
       <legend>אוצר מילים קיים</legend>
-      <div class="cat-filter">
-        <label for="filterCat">סינון לפי קטגוריה</label>
-        <select id="filterCat"></select>
-      </div>
       <div class="vocab-list" id="vocabList"></div>
     </fieldset>
 
@@ -1015,11 +1016,12 @@ function runImageEditor(work, resolve){
   const box = document.createElement('div');
   box.className = 'panel'; box.style.maxWidth = '540px'; box.style.padding = '18px';
   const title = document.createElement('h2'); title.style.margin = '0 0 6px'; title.style.fontSize = '1.3rem'; title.textContent = 'עריכת תמונה';
-  const hint = document.createElement('div'); hint.className = 'small-note'; hint.textContent = 'אפשר לסובב, ולגרור על התמונה כדי לבחור אזור לחיתוך. בלי בחירה תישמר כל התמונה.';
+  const hint = document.createElement('div'); hint.className = 'small-note'; hint.textContent = 'גררי על התמונה כדי לבחור אזור ולחצי "חתוך לבחירה". אפשר גם לסובב. "איפוס" מחזיר את התמונה המקורית.';
   const cv = document.createElement('canvas');
   cv.style.cssText = 'display:block;margin:8px auto;max-width:100%;touch-action:none;border-radius:10px;background:#eee;cursor:crosshair;';
   const ctx = cv.getContext('2d');
   let crop = null, start = null, W = work;
+  const orig = work;
   function layout(){
     const maxW = Math.max(160, Math.min(480, window.innerWidth - 90));
     const maxH = Math.max(160, Math.round(window.innerHeight * 0.5));
@@ -1061,11 +1063,20 @@ function runImageEditor(work, resolve){
     c.drawImage(W, -W.width / 2, -W.height / 2);
     W = r; crop = null; layout();
   }
+  function applyCrop(){
+    if(!crop || crop.w < 20 || crop.h < 20) return;
+    const f = W.width / cv.width;
+    const out = document.createElement('canvas');
+    out.width = Math.max(1, Math.round(crop.w * f)); out.height = Math.max(1, Math.round(crop.h * f));
+    out.getContext('2d').drawImage(W, crop.x * f, crop.y * f, crop.w * f, crop.h * f, 0, 0, out.width, out.height);
+    W = out; crop = null; layout();
+  }
   function close(val){ window.removeEventListener('resize', layout); ov.remove(); resolve(val); }
   const tools = document.createElement('div'); tools.className = 'img-tools'; tools.style.justifyContent = 'center';
   tools.appendChild(makeBtn('↺ סיבוב שמאלה', () => rotate(-1)));
   tools.appendChild(makeBtn('↻ סיבוב ימינה', () => rotate(1)));
-  tools.appendChild(makeBtn('איפוס חיתוך', () => { crop = null; draw(); }));
+  tools.appendChild(makeBtn('✂ חתוך לבחירה', applyCrop));
+  tools.appendChild(makeBtn('איפוס (חזרה למקור)', () => { W = orig; crop = null; layout(); }));
   const actions = document.createElement('div'); actions.className = 'img-tools'; actions.style.cssText = 'justify-content:center;margin-top:14px;';
   const ok = document.createElement('button'); ok.type = 'button'; ok.className = 'save-btn'; ok.textContent = 'אישור';
   ok.addEventListener('click', () => {
@@ -1372,10 +1383,12 @@ saveNoteBtn.addEventListener('click', () => {
 });
 function selectItem(item){
   savedTyped = null; pendingTyped = null;
+  if(!item._typed){ item.lastUsed = Date.now(); saveVocab(vocab); }
   if(item._typed){
     pendingTyped = item;
     if((item.icon || item.symbolUrl) && !vocabHas(item.text)){
       savedTyped = buildVocabFromTyped(item);
+      savedTyped.lastUsed = Date.now();
       vocab.push(savedTyped);
       saveVocab(vocab);
     }
@@ -1421,7 +1434,6 @@ const settingsOverlay = document.getElementById('settingsOverlay');
 const openSettingsBtn = document.getElementById('openSettings');
 const closeSettingsBtn = document.getElementById('closeSettings');
 const fText = document.getElementById('fText');
-const fCat = document.getElementById('fCat');
 const fIcon = document.getElementById('fIcon');
 const fFreq = document.getElementById('fFreq');
 const fWant = document.getElementById('fWant');
@@ -1474,25 +1486,7 @@ function showMsg(t){ settingsMsg.textContent = t; }
 const searchVocab = document.getElementById('searchVocab');
 const addItemBtn = document.getElementById('addItemBtn');
 const vocabListEl = document.getElementById('vocabList');
-const filterCat = document.getElementById('filterCat');
 
-function fillCategorySelects(){
-  [fCat, filterCat].forEach(sel => {
-    sel.innerHTML = '';
-    if(sel === filterCat){
-      const optAll = document.createElement('option');
-      optAll.value = 'all';
-      optAll.textContent = 'כל הקטגוריות';
-      sel.appendChild(optAll);
-    }
-    CATEGORIES.forEach(c => {
-      const opt = document.createElement('option');
-      opt.value = c.id;
-      opt.textContent = c.name;
-      sel.appendChild(opt);
-    });
-  });
-}
 
 /* row-level UI state: which item (if any) is being edited / confirmed for delete */
 let editArea = 'main';
@@ -1505,33 +1499,57 @@ function itemTime(it){
   return m ? parseInt(m[1], 10) : 0;
 }
 function recentItems(){
-  return vocab.filter(v => itemTime(v) > 0).sort((a, b) => itemTime(b) - itemTime(a)).slice(0, 6);
+  return vocab.filter(v => itemTime(v) > 0).sort((a, b) => itemTime(b) - itemTime(a)).slice(0, 8);
 }
+function usedItems(){
+  return vocab.filter(v => typeof v.lastUsed === 'number').sort((a, b) => b.lastUsed - a.lastUsed).slice(0, 10);
+}
+let recentOpen = false, usedOpen = false;
 function rowFor(item, area){
-  if(item.id === editingId && editArea === area) return buildEditRow(item);
-  if(item.id === confirmDeleteId && editArea === area) return buildDeleteConfirmRow(item);
-  return buildViewRow(item, area);
+  let el;
+  if(item.id === editingId && editArea === area) el = buildEditRow(item);
+  else if(item.id === confirmDeleteId && editArea === area) el = buildDeleteConfirmRow(item);
+  else el = buildViewRow(item, area);
+  el.dataset.id = item.id; el.dataset.area = area;
+  return el;
+}
+/* keep the row you are working on in view, below the sticky header */
+function focusRow(id, area){
+  requestAnimationFrame(() => {
+    const el = settingsOverlay.querySelector('[data-id="' + id + '"][data-area="' + area + '"]');
+    if(el) el.scrollIntoView({block:'start'});
+  });
+}
+function renderSection(name, items, open){
+  const field = document.getElementById(name + 'Fieldset');
+  const list = document.getElementById(name + 'List');
+  const more = document.getElementById(name + 'More');
+  field.style.display = items.length ? 'block' : 'none';
+  list.innerHTML = '';
+  (open ? items : items.slice(0, 1)).forEach(it => list.appendChild(rowFor(it, name)));
+  if(items.length > 1){
+    more.style.display = 'inline-block';
+    more.textContent = open ? 'הסתר ▴' : 'עוד (' + (items.length - 1) + ') ▾';
+  }else{
+    more.style.display = 'none';
+  }
 }
 function renderVocabList(){
-  const filter = filterCat.value || 'all';
   const query = (searchVocab.value || '').trim();
-  const recentEl = document.getElementById('recentList');
-  const recent = (!query && filter === 'all') ? recentItems() : [];
-  document.getElementById('recentFieldset').style.display = recent.length ? 'block' : 'none';
-  recentEl.innerHTML = '';
-  recent.forEach(item => recentEl.appendChild(rowFor(item, 'recent')));
+  renderSection('recent', query ? [] : recentItems(), recentOpen);
+  renderSection('used', query ? [] : usedItems(), usedOpen);
   vocabListEl.innerHTML = '';
-  if(query && !vocab.some(it => it.text.includes(query) && (filter === 'all' || it.category === filter))){
+  const matches = vocab.filter(it => !query || it.text.includes(query));
+  if(query && !matches.length){
     const none = document.createElement('div');
     none.className = 'empty-hint';
     none.textContent = 'לא נמצאו תוצאות';
     vocabListEl.appendChild(none);
   }
-  vocab
-    .filter(it => filter === 'all' || it.category === filter)
-    .filter(it => !query || it.text.includes(query))
-    .forEach(item => vocabListEl.appendChild(rowFor(item, 'main')));
+  matches.forEach(item => vocabListEl.appendChild(rowFor(item, 'main')));
 }
+document.getElementById('recentMore').addEventListener('click', () => { recentOpen = !recentOpen; renderVocabList(); });
+document.getElementById('usedMore').addEventListener('click', () => { usedOpen = !usedOpen; renderVocabList(); });
 
 function buildViewRow(item, area){
   const cat = catById(item.category);
@@ -1550,7 +1568,7 @@ function buildViewRow(item, area){
   txt.textContent = item.text;
   const meta = document.createElement('div');
   meta.className = 'meta';
-  meta.textContent = (cat ? cat.name : '') + (item.frequent ? ' · בשימוש תכוף' : '') + (item.auto ? ' · נוסף אוטומטית' : '') + (item.symbolAuto && !item.image && !item.noSymbol ? ' · סמל אוטומטי' : '');
+  meta.textContent = [item.frequent ? 'בשימוש תכוף' : '', item.auto ? 'נוסף אוטומטית' : '', (item.symbolAuto && !item.image && !item.noSymbol) ? 'סמל אוטומטי' : ''].filter(Boolean).join(' · ');
   info.appendChild(txt); info.appendChild(meta);
   row.appendChild(info);
 
@@ -1563,7 +1581,7 @@ function buildViewRow(item, area){
   editBtn.textContent = '✎';
   editBtn.title = 'עריכה';
   editBtn.addEventListener('click', () => {
-    editingId = item.id; confirmDeleteId = null; editArea = area || 'main'; renderVocabList();
+    editingId = item.id; confirmDeleteId = null; editArea = area || 'main'; renderVocabList(); focusRow(item.id, editArea);
   });
   btns.appendChild(editBtn);
 
@@ -1573,7 +1591,7 @@ function buildViewRow(item, area){
   delBtn.textContent = '🗑';
   delBtn.title = 'מחיקה';
   delBtn.addEventListener('click', () => {
-    confirmDeleteId = item.id; editingId = null; editArea = area || 'main'; renderVocabList();
+    confirmDeleteId = item.id; editingId = null; editArea = area || 'main'; renderVocabList(); focusRow(item.id, editArea);
   });
   btns.appendChild(delBtn);
 
@@ -1597,19 +1615,6 @@ function buildEditRow(item){
   textInput.style.width = '100%';
   textWrap.appendChild(textLabel); textWrap.appendChild(textInput);
 
-  const catWrap = document.createElement('div');
-  catWrap.style.flex = '1 1 140px';
-  const catLabel = document.createElement('label');
-  catLabel.textContent = 'קטגוריה';
-  const catSelect = document.createElement('select');
-  catSelect.style.width = '100%';
-  CATEGORIES.forEach(c => {
-    const opt = document.createElement('option');
-    opt.value = c.id; opt.textContent = c.name;
-    if(c.id === item.category) opt.selected = true;
-    catSelect.appendChild(opt);
-  });
-  catWrap.appendChild(catLabel); catWrap.appendChild(catSelect);
 
   const iconWrap = document.createElement('div');
   iconWrap.style.flex = '0 1 140px';
@@ -1723,6 +1728,7 @@ function buildEditRow(item){
         imgPrev.appendChild(pv);
         picker.style.display = 'none';
         showMsg('הסמל נבחר. לחצי "שמור" כדי לאשר');
+        requestAnimationFrame(() => row.scrollIntoView({block:'start'}));
       });
       pickGrid.appendChild(b);
     });
@@ -1756,9 +1762,6 @@ function buildEditRow(item){
   wantLabel.style.margin = '0';
   wantLabel.textContent = 'להוסיף "אני רוצה"';
   wantWrap.appendChild(wantInput); wantWrap.appendChild(wantLabel);
-  catSelect.addEventListener('change', () => {
-    wantInput.checked = WANT_CATS.includes(catSelect.value) && !NO_PREFIX_RE.test(textInput.value.trim());
-  });
 
   const btnWrap = document.createElement('div');
   btnWrap.style.display = 'flex';
@@ -1773,7 +1776,6 @@ function buildEditRow(item){
     const newText = textInput.value.trim();
     if(!newText) return;
     item.text = newText;
-    item.category = catSelect.value;
     item.icon = iconInput.value.trim();
     item.frequent = freqInput.checked;
     if(wantInput.checked !== initialWant) item.wantPrefix = wantInput.checked;
@@ -1781,9 +1783,10 @@ function buildEditRow(item){
     else if(typeof pendingImage === 'string'){ item.image = pendingImage; }
     if(typeof pendingSymbol === 'string'){ item.symbolUrl = pendingSymbol; item.symbolAuto = false; item.noSymbol = false; }
     if(!saveVocab(vocab)) showMsg('אין מספיק מקום בדפדפן לשמור את כל התמונות. אפשר למחוק תמונות ישנות.');
+    const area = editArea;
     editingId = null;
     renderVocabList();
-    renderQuickAccess();
+    focusRow(item.id, area);
   });
 
   const cancelBtn = document.createElement('button');
@@ -1793,18 +1796,18 @@ function buildEditRow(item){
   cancelBtn.style.padding = '0 14px';
   cancelBtn.textContent = 'ביטול';
   cancelBtn.addEventListener('click', () => {
-    editingId = null; renderVocabList();
+    const area = editArea;
+    editingId = null; renderVocabList(); focusRow(item.id, area);
   });
 
   btnWrap.appendChild(saveBtn);
   btnWrap.appendChild(cancelBtn);
 
   row.appendChild(textWrap);
-  row.appendChild(catWrap);
-  row.appendChild(iconWrap);
-  row.appendChild(imgWrap);
   row.appendChild(freqWrap);
   row.appendChild(wantWrap);
+  row.appendChild(iconWrap);
+  row.appendChild(imgWrap);
   row.appendChild(btnWrap);
   row.appendChild(picker);
   return row;
@@ -1843,7 +1846,8 @@ function buildDeleteConfirmRow(item){
   cancelBtn.style.padding = '0 14px';
   cancelBtn.textContent = 'ביטול';
   cancelBtn.addEventListener('click', () => {
-    confirmDeleteId = null; renderVocabList();
+    const area = editArea;
+    confirmDeleteId = null; renderVocabList(); focusRow(item.id, area);
   });
 
   btns.appendChild(confirmBtn);
@@ -1858,7 +1862,7 @@ addItemBtn.addEventListener('click', () => {
   const newItem = {
     id: 'c' + Date.now(),
     text,
-    category: fCat.value,
+    category: 'other',
     icon: fIcon.value.trim(),
     keywords: [],
     priority: 3,
@@ -1899,6 +1903,7 @@ function sanitizeItem(raw){
   if(typeof raw.image === 'string' && raw.image.startsWith('data:image/') && raw.image.length < 400000) it.image = raw.image;
   if(typeof raw.symbolUrl === 'string' && raw.symbolUrl.startsWith('https://static.arasaac.org/')){ it.symbolUrl = raw.symbolUrl; it.symbolAuto = true; }
   if(Number.isFinite(raw.added)) it.added = raw.added;
+  if(Number.isFinite(raw.lastUsed)) it.lastUsed = raw.lastUsed;
   if(raw.noSymbol) it.noSymbol = true;
   if(raw.auto) it.auto = true;
   if(typeof raw.wantPrefix === 'boolean') it.wantPrefix = raw.wantPrefix;
@@ -1955,7 +1960,6 @@ autoSymToggle.addEventListener('change', () => {
   showMsg(autoSymToggle.checked ? 'חיפוש סמלים הופעל. הסמלים יופיעו כשהמילים יוצגו ברשימה' : 'חיפוש סמלים כובה');
 });
 
-filterCat.addEventListener('change', renderVocabList);
 searchVocab.addEventListener('input', () => {
   renderVocabList();
   const box = vocabListEl.closest('fieldset');
@@ -1970,7 +1974,6 @@ openSettingsBtn.addEventListener('click', () => {
   setAddOpen(false);
   autoSymToggle.checked = autoSymbolsOn();
   syncGenderUI();
-  fillCategorySelects();
   renderVocabList();
 });
 closeSettingsBtn.addEventListener('click', () => { settingsOverlay.hidden = true; lastRenderedVal = null; updateTypingView(); });
@@ -1993,7 +1996,6 @@ if(window.visualViewport){
 window.addEventListener('resize', fitSheet);
 
 /* ===================== INIT ===================== */
-fillCategorySelects();
 renderQuickAccess();
 updateTypingView();
 </script>
